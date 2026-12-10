@@ -1,0 +1,206 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Session {
+  id                  String   @id
+  nightStart          DateTime @map("night_start") @db.Timestamptz(3)
+  nightEnd            DateTime @map("night_end") @db.Timestamptz(3)
+  holdCapacityPerHour Int      @map("hold_capacity_per_hour")
+  gapTimeoutMs        Int      @map("gap_timeout_ms")
+  nextSeq             Int      @default(1) @map("next_seq")
+  ended               Boolean  @default(false)
+  activeRulesetId     String?  @map("active_ruleset_id")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  accounts            Account[]
+  events              Event[]
+  eventResponses      EventResponse[]
+  rulesets            Ruleset[]
+  holds               Hold[]
+  freezes             Freeze[]
+  confirmedFraudPayees ConfirmedFraudPayee[]
+  hourlyHoldUsages    HourlyHoldUsage[]
+  skippedSeqs         SkippedSeq[]
+  gapWaiters          GapWaiter[]
+
+  @@map("sessions")
+}
+
+model Account {
+  id             String  @id @default(cuid())
+  sessionId      String  @map("session_id")
+  accountId      String  @map("account_id")
+  customerId     String  @map("customer_id")
+  balance        BigInt
+  openingBalance BigInt  @map("opening_balance")
+  frozen         Boolean @default(false)
+  frozenAtSeq    Int?    @map("frozen_at_seq")
+
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, accountId])
+  @@index([sessionId, customerId])
+  @@map("accounts")
+}
+
+model Ruleset {
+  id              String   @id @default(cuid())
+  sessionId       String   @map("session_id")
+  seq             Int
+  version         String
+  defaultDecision String   @map("default_decision")
+  defaultReason   String   @map("default_reason")
+  rawJson         String   @map("raw_json")
+  compiledJson    String   @map("compiled_json")
+  referencedFacts String[] @map("referenced_facts")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, seq])
+  @@index([sessionId, seq])
+  @@map("rulesets")
+}
+
+model Event {
+  id                    String   @id @default(cuid())
+  sessionId             String   @map("session_id")
+  seq                   Int
+  type                  String
+  ts                    DateTime @db.Timestamptz(3)
+  tsMs                  BigInt   @map("ts_ms")
+  accountId             String?  @map("account_id")
+  customerId            String?  @map("customer_id")
+  cardId                String?  @map("card_id")
+  deviceId              String?  @map("device_id")
+  counterpartyAccountId String?  @map("counterparty_account_id")
+  beneficiaryAccountId  String?  @map("beneficiary_account_id")
+  agentId               String?  @map("agent_id")
+  amount                BigInt?
+  success               Boolean?
+  memo                  String?
+  method                String?
+  newDeviceId           String?  @map("new_device_id")
+  counterpartyFirstSeen String?  @map("counterparty_first_seen")
+  decision              String
+  payload               String
+
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, seq])
+  @@index([sessionId, tsMs])
+  @@index([sessionId, accountId, tsMs])
+  @@index([sessionId, customerId, tsMs])
+  @@index([sessionId, cardId, tsMs])
+  @@index([sessionId, deviceId, tsMs])
+  @@index([sessionId, counterpartyAccountId, tsMs])
+  @@map("events")
+}
+
+model EventResponse {
+  id               String   @id @default(cuid())
+  sessionId        String   @map("session_id")
+  seq              Int
+  payloadHash      String   @map("payload_hash")
+  canonicalPayload String   @map("canonical_payload")
+  statusCode       Int      @map("status_code")
+  responseBody     String   @map("response_body")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, seq])
+  @@map("event_responses")
+}
+
+model SkippedSeq {
+  id        String   @id @default(cuid())
+  sessionId String   @map("session_id")
+  seq       Int
+  skippedAt DateTime @default(now()) @map("skipped_at")
+
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, seq])
+  @@map("skipped_seqs")
+}
+
+model GapWaiter {
+  id         String   @id @default(cuid())
+  sessionId  String   @map("session_id")
+  seq        Int
+  arrived    Boolean  @default(false)
+  deadlineAt DateTime @map("deadline_at") @db.Timestamptz(3)
+
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, seq])
+  @@index([sessionId, deadlineAt])
+  @@map("gap_waiters")
+}
+
+model Hold {
+  id                    String   @id @default(cuid())
+  sessionId             String   @map("session_id")
+  eventSeq              Int      @map("event_seq")
+  accountId             String   @map("account_id")
+  amount                BigInt
+  counterpartyAccountId String?  @map("counterparty_account_id")
+  isInternal            Boolean  @default(false) @map("is_internal")
+  status                String   @default("OPEN")
+  resolvedAtSeq         Int?     @map("resolved_at_seq")
+  createdAt             DateTime @default(now()) @map("created_at")
+  updatedAt             DateTime @updatedAt @map("updated_at")
+
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, eventSeq])
+  @@index([sessionId, status])
+  @@map("holds")
+}
+
+model Freeze {
+  id             String   @id @default(cuid())
+  sessionId      String   @map("session_id")
+  accountId      String   @map("account_id")
+  triggeredAtSeq Int      @map("triggered_at_seq")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, accountId])
+  @@map("freezes")
+}
+
+model ConfirmedFraudPayee {
+  id                    String   @id @default(cuid())
+  sessionId             String   @map("session_id")
+  counterpartyAccountId String   @map("counterparty_account_id")
+  verdictSeq            Int      @map("verdict_seq")
+  transferSeq           Int      @map("transfer_seq")
+  createdAt             DateTime @default(now()) @map("created_at")
+
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, counterpartyAccountId])
+  @@map("confirmed_fraud_payees")
+}
+
+model HourlyHoldUsage {
+  id           String @id @default(cuid())
+  sessionId    String @map("session_id")
+  dhakaHourKey String @map("dhaka_hour_key")
+  holdsUsed    Int    @default(0) @map("holds_used")
+
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, dhakaHourKey])
+  @@map("hourly_hold_usages")
+}
